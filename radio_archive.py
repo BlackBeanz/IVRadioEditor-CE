@@ -88,3 +88,66 @@ def replace_archive_entry(archive, parser, target, source):
         shutil.copyfileobj(audio, output)
         output.seek(position)
         output.write(record)
+
+
+def rebuild_archive_entry(archive, parser, target, source):
+    """Repack payloads in physical order, retaining directory records and flags."""
+    check_archive_layout(parser)
+    entries = sorted(parser.paths, key=lambda e: e["offset"])
+    if not entries or sum(e["path"] == target for e in entries) != 1:
+        raise ValueError("Replacement target is not unique.")
+    first = entries[0]["offset"]
+    temp = archive + ".repack"
+    try:
+        with open(parser.rpf_filename, "rb") as original, open(temp, "xb") as output:
+            header = bytearray(original.read(first))
+            version, toc_size, count, _, encrypted = struct.unpack_from("<4sIIII", header)
+            if version != b"RPF3" or count * ENTRY_SIZE > toc_size or TOC_START_OFFSET + toc_size > first:
+                raise ValueError("Unsupported archive header.")
+            cipher = AES.new(parser.aes_key, AES.MODE_ECB) if encrypted else None
+            output.write(header)
+            for entry in entries:
+                matches = [e for e in parser.entries if e["type"] == "file"
+                           and e["offset"] == entry["offset"]
+                           and e["name"] == entry["path"].rsplit("/", 1)[-1]]
+                if len(matches) != 1:
+                    raise ValueError("Ambiguous archive directory record.")
+                index = matches[0]["index"]
+                if not 0 <= index < count:
+                    raise ValueError("Invalid archive directory index.")
+                pos = TOC_START_OFFSET + index * ENTRY_SIZE
+                record = bytes(header[pos:pos + ENTRY_SIZE])
+                if encrypted:
+                    record = decrypt_toc(record, parser.aes_key)
+                name, old_size, old_offset, flags = struct.unpack("<IIII", record)
+                if (name, old_size, old_offset) != (matches[0]["name_hash"], entry["size"], entry["offset"]):
+                    raise ValueError("Unsupported archive entry encoding.")
+                offset = (output.tell() + 2047) & ~2047
+                output.write(bytes(offset - output.tell()))
+                size = os.path.getsize(source) if entry["path"] == target else old_size
+                if offset + size > 0x80000000:
+                    raise ValueError("Rebuilt archive exceeds size limit.")
+                if entry["path"] == target:
+                    with open(source, "rb") as audio:
+                        shutil.copyfileobj(audio, output)
+                else:
+                    original.seek(old_offset)
+                    remaining = size
+                    while remaining:
+                        block = original.read(min(remaining, 1024 * 1024))
+                        if not block:
+                            raise ValueError("Truncated original archive.")
+                        output.write(block)
+                        remaining -= len(block)
+                record = struct.pack("<IIII", name, size, offset, flags)
+                if cipher:
+                    for _ in range(16):
+                        record = cipher.encrypt(record)
+                header[pos:pos + ENTRY_SIZE] = record
+            output.write(bytes(-output.tell() % 2048))
+            output.seek(0)
+            output.write(header)
+        os.replace(temp, archive)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
