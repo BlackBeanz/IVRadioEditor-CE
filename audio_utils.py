@@ -111,7 +111,7 @@ def update_song_duration(gtaiv_dir, radio, song, new_length, dat15_path=None):
             data[entry_name]["Metadata"]["__field00"] = new_length
             print(f"Updated {entry_name} duration to {new_length}")
         else:
-            print(f"Warning: {entry_name} not found in metadata")
+            raise ValueError(f"{entry_name} not found in metadata; replacement aborted to avoid an unlinked broadcast.")
             
         with open(json_path, "w") as f:
             json.dump(data, f, indent=4)
@@ -194,4 +194,10 @@ def replace_special_audio(original_audio, new_audio_file, channel_names):
     os.remove(original_audio)
     subprocess.run([converter, f"{track}.oaf", f"{track}.wav"], cwd=work, check=True)
     metadata.apply(original_audio, padded_duration)
+    with open(original_audio, "rb") as stream:
+        verified = StreamMetadata.read(stream)
+    if [c.name_hash for c in verified.channels] != [c.name_hash for c in metadata.channels]:
+        raise ValueError("Encoded stream channel identifiers do not match the original.")
+    if verified.event_groups != metadata.event_groups or verified.events != metadata.retimed_events(padded_duration):
+        raise ValueError("Encoded stream DJ events failed verification.")
     return duration
