@@ -116,8 +116,13 @@ class ReplaceSongWorker(QThread):
             for original in (rpf_path, dat15_path):
                 baseline = original + ".ce-original"
                 if not os.path.exists(baseline):
-                    with open(original, "rb") as src, open(baseline, "xb") as dst:
-                        shutil.copyfileobj(src, dst)
+                    temporary = baseline + ".pending"
+                    try:
+                        shutil.copy2(original, temporary)
+                        os.replace(temporary, baseline)
+                    finally:
+                        if os.path.exists(temporary):
+                            os.remove(temporary)
             backup = dat15_path + "_backup"
             os.replace(staged_dat + "_backup", backup)
             os.replace(staged_dat, dat15_path)
