@@ -14,6 +14,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+from ce_registry import discover
 from PySide6.QtCore import QLockFile, QThread, Signal
 
 
@@ -51,6 +52,10 @@ class ReplaceSongWorker(QThread):
             if not lock.tryLock(0):
                 raise RuntimeError("Another replacement is already updating this game's radio files.")
             try:
+                if self.use_direct:
+                    override = FusionFixReplacementStrategy(self.gtaiv_path)
+                    if any(os.path.isfile(p) for p in (override.get_rpf_path(self.selected_radio), override.get_dat15_path())):
+                        raise ValueError("Existing FusionFix override may shadow direct replacement. Use FusionFix mode or resolve the override first.")
                 strategy.prepare_rpf(self.selected_radio)
                 strategy.prepare_dat15()
                 success = self.replace(rpf_path, dat15_path)
@@ -108,6 +113,11 @@ class ReplaceSongWorker(QThread):
             # rollback if the game has locked the station archive.
             with open(extracted, "rb") as audio:
                 digest = hashlib.sha256(audio.read()).hexdigest()
+            for original in (rpf_path, dat15_path):
+                baseline = original + ".ce-original"
+                if not os.path.exists(baseline):
+                    with open(original, "rb") as src, open(baseline, "xb") as dst:
+                        shutil.copyfileobj(src, dst)
             backup = dat15_path + "_backup"
             os.replace(staged_dat + "_backup", backup)
             os.replace(staged_dat, dat15_path)
@@ -182,6 +192,12 @@ class GTAIVEditor(QMainWindow):
         strategy = DirectReplacementStrategy if use_direct else FusionFixReplacementStrategy
         self.strategy = strategy(gtaiv_path)
         self.changes = StationChanges(self.strategy, use_direct)
+        try:
+            self.campaign_inventory = discover(gtaiv_path)
+            print("Detected campaign audio roots:", self.campaign_inventory)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Audio discovery", str(exc))
+            self.campaign_inventory = []
         if self.radio_select_page is not None:
             self.radio_select_page.deleteLater()
         self.radio_select_page = RadioSelectPage(
