@@ -86,6 +86,17 @@ class ReplaceSongWorker(QThread):
             staged_rpf = os.path.join(work, self.selected_radio)
             shutil.copy2(rpf_path, staged_rpf)
             replace_archive_entry(staged_rpf, parser, target, extracted)
+            verified_parser = RadioParser(staged_rpf, os.path.join(self.gtaiv_path, "GTAIV.exe"))
+            check_archive_layout(verified_parser)
+            with tempfile.TemporaryDirectory(dir=work) as verification:
+                verified_parser.extract_file(target, verification)
+                with open(os.path.join(verification, self.selected_song), "rb") as actual, open(extracted, "rb") as expected:
+                    while True:
+                        block = expected.read(1024 * 1024)
+                        if actual.read(1024 * 1024) != block:
+                            raise ValueError("Staged archive payload failed verification.")
+                        if not block:
+                            break
             staged_dat = os.path.join(config, "sounds.dat15")
             shutil.copy2(dat15_path, staged_dat)
             update_song_duration(self.gtaiv_path, radio, self.selected_song, duration, dat15_path=staged_dat)
@@ -126,7 +137,7 @@ class GTAIVEditor(QMainWindow):
         self.replace_page = None
         self.progress_page = ProgressPage(on_cancel=self.cancel_replace)
 
-        self.setWindowTitle("GTA IV Radio Editor")
+        self.setWindowTitle("IV Radio Editor CE — Experimental")
         self.setMinimumSize(800, 600)
 
         self.stack = QStackedWidget()
@@ -226,7 +237,7 @@ class GTAIVEditor(QMainWindow):
     def on_replace_finished(self):
         self.progress_page.update_progress(100)
         self.goto_radio_select_back()
-        QMessageBox.information(self, "Success", "The song was successfully replaced!")
+        QMessageBox.information(self, "Success", "Archive and metadata installed. In-game playback still requires verification.")
 
     def on_replace_error(self, message):
         QMessageBox.critical(self, "Error", f"An error occurred: {message}", QMessageBox.StandardButton.Ok,
