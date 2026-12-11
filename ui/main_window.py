@@ -73,7 +73,18 @@ class ReplaceSongWorker(QThread):
     def replace(self, rpf_path, dat15_path):
         radio = self.selected_radio[:-4].upper()
         target = f"{radio}/{self.selected_song}"
-        parser = RadioParser(rpf_path, os.path.join(self.gtaiv_path, "GTAIV.exe"))
+        fixed = os.environ.get("IVRADIO_FIXED_DURATION") == "1"
+        source_rpf = rpf_path
+        if fixed:
+            if self.use_direct:
+                raise ValueError("Fixed-duration diagnostics require FusionFix mode.")
+            source_rpf = DirectReplacementStrategy(self.gtaiv_path).get_rpf_path(self.selected_radio)
+            base_config = DirectReplacementStrategy(self.gtaiv_path).get_dat15_path()
+            if not os.path.isfile(base_config) or not os.path.isfile(dat15_path):
+                raise ValueError("Original and override metadata must exist.")
+            if not __import__("filecmp").cmp(base_config, dat15_path, shallow=False):
+                raise ValueError("Fixed-duration test requires clean metadata. Back up and move the update sounds.dat15 outside the game directory, then retry.")
+        parser = RadioParser(source_rpf, os.path.join(self.gtaiv_path, "GTAIV.exe"))
         check_archive_layout(parser)
 
         with tempfile.TemporaryDirectory(dir=os.path.dirname(rpf_path)) as work, \
@@ -83,7 +94,7 @@ class ReplaceSongWorker(QThread):
             self.progress.emit(25)
             if self.isInterruptionRequested():
                 return False
-            duration = replace_special_audio(extracted, self.new_song_path, parser.known_filenames)
+            duration = replace_special_audio(extracted, self.new_song_path, parser.known_filenames, preserve_duration=fixed)
             self.progress.emit(50)
             if self.isInterruptionRequested():
                 return False
@@ -96,7 +107,7 @@ class ReplaceSongWorker(QThread):
             after = {e["path"]: e for e in verified_parser.paths}
             if before.keys() != after.keys():
                 raise ValueError("Rebuilt archive changed its directory contents.")
-            with open(rpf_path, "rb") as old, open(staged_rpf, "rb") as new:
+            with open(source_rpf, "rb") as old, open(staged_rpf, "rb") as new:
                 for name, entry in before.items():
                     if name == target:
                         continue
@@ -121,8 +132,9 @@ class ReplaceSongWorker(QThread):
                         if not block:
                             break
             staged_dat = os.path.join(config, "sounds.dat15")
-            shutil.copy2(dat15_path, staged_dat)
-            update_song_duration(self.gtaiv_path, radio, self.selected_song, duration, dat15_path=staged_dat)
+            if not fixed:
+                shutil.copy2(dat15_path, staged_dat)
+                update_song_duration(self.gtaiv_path, radio, self.selected_song, duration, dat15_path=staged_dat)
             self.progress.emit(75)
             if self.isInterruptionRequested():
                 return False
@@ -142,13 +154,15 @@ class ReplaceSongWorker(QThread):
                         if os.path.exists(temporary):
                             os.remove(temporary)
             backup = dat15_path + "_backup"
-            os.replace(staged_dat + "_backup", backup)
-            os.replace(staged_dat, dat15_path)
+            if not fixed:
+                os.replace(staged_dat + "_backup", backup)
+                os.replace(staged_dat, dat15_path)
             try:
                 os.replace(staged_rpf, rpf_path)
             except OSError:
-                shutil.copy2(backup, staged_dat)
-                os.replace(staged_dat, dat15_path)
+                if not fixed:
+                    shutil.copy2(backup, staged_dat)
+                    os.replace(staged_dat, dat15_path)
                 raise
             record_replacement(rpf_path, self.selected_song, self.new_song_path, digest)
             return True
@@ -170,7 +184,7 @@ class GTAIVEditor(QMainWindow):
         self.replace_page = None
         self.progress_page = ProgressPage(on_cancel=self.cancel_replace)
 
-        self.setWindowTitle("IV Radio Editor CE — Repack Experimental")
+        self.setWindowTitle("IV Radio Editor CE — Fixed Duration Diagnostic" if os.environ.get("IVRADIO_FIXED_DURATION") == "1" else "IV Radio Editor CE — Repack Experimental")
         self.setMinimumSize(800, 600)
 
         self.stack = QStackedWidget()
