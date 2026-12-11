@@ -8,7 +8,7 @@ from ui.pages.progress import ProgressPage
 from audio_utils import replace_special_audio, update_song_duration
 from utils import install_ffmpeg, check_ffmpeg
 from replacement_strategy import DirectReplacementStrategy, FusionFixReplacementStrategy
-from radio_archive import RadioParser, check_archive_layout, replace_archive_entry
+from radio_archive import RadioParser, check_archive_layout, rebuild_archive_entry
 from station_changes import StationChanges, record_replacement
 import hashlib
 import os
@@ -89,10 +89,28 @@ class ReplaceSongWorker(QThread):
                 return False
 
             staged_rpf = os.path.join(work, self.selected_radio)
-            shutil.copy2(rpf_path, staged_rpf)
-            replace_archive_entry(staged_rpf, parser, target, extracted)
+            rebuild_archive_entry(staged_rpf, parser, target, extracted)
             verified_parser = RadioParser(staged_rpf, os.path.join(self.gtaiv_path, "GTAIV.exe"))
             check_archive_layout(verified_parser)
+            before = {e["path"]: e for e in parser.paths}
+            after = {e["path"]: e for e in verified_parser.paths}
+            if before.keys() != after.keys():
+                raise ValueError("Rebuilt archive changed its directory contents.")
+            with open(rpf_path, "rb") as old, open(staged_rpf, "rb") as new:
+                for name, entry in before.items():
+                    if name == target:
+                        continue
+                    other = after[name]
+                    if entry["size"] != other["size"]:
+                        raise ValueError(f"Unmodified entry size changed: {name}")
+                    old.seek(entry["offset"])
+                    new.seek(other["offset"])
+                    remaining = entry["size"]
+                    while remaining:
+                        n = min(remaining, 1024 * 1024)
+                        if old.read(n) != new.read(n):
+                            raise ValueError(f"Unmodified entry changed: {name}")
+                        remaining -= n
             with tempfile.TemporaryDirectory(dir=work) as verification:
                 verified_parser.extract_file(target, verification)
                 with open(os.path.join(verification, self.selected_song), "rb") as actual, open(extracted, "rb") as expected:
@@ -152,7 +170,7 @@ class GTAIVEditor(QMainWindow):
         self.replace_page = None
         self.progress_page = ProgressPage(on_cancel=self.cancel_replace)
 
-        self.setWindowTitle("IV Radio Editor CE — Experimental")
+        self.setWindowTitle("IV Radio Editor CE — Repack Experimental")
         self.setMinimumSize(800, 600)
 
         self.stack = QStackedWidget()
