@@ -84,8 +84,8 @@ class StreamMetadata:
                     struct.pack_into("<I", events, pos + 12, time)
         return events
 
-    def apply(self, packed_path, duration_ms):
-        events = self.retimed_events(duration_ms)
+    def apply(self, packed_path, duration_ms, preserve_events=False):
+        events = self.events if preserve_events else self.retimed_events(duration_ms)
         restored = f"{packed_path}.restored"
         with open(packed_path, "rb") as stream, open(restored, "wb") as output:
             packed = StreamMetadata.read(stream)
