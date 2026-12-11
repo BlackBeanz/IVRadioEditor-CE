@@ -169,7 +169,7 @@ def process_audio(track_name, new_audio_file, sample_rate, channels, swap_stereo
     return duration_ms
 
 
-def replace_special_audio(original_audio, new_audio_file, channel_names):
+def replace_special_audio(original_audio, new_audio_file, channel_names, preserve_duration=False):
     """Encode the replacement and return its unpadded playback duration in ms."""
     with open(original_audio, "rb") as stream:
         metadata = StreamMetadata.read(stream)
@@ -182,22 +182,36 @@ def replace_special_audio(original_audio, new_audio_file, channel_names):
     with wave.open(wav_file, "rb") as wav:
         sample_rate = wav.getframerate()
         channels = wav.getnchannels()
+        original_frames = wav.getnframes()
     if channels != len(metadata.channels):
         raise ValueError("Extracted WAV and stream channel counts differ.")
 
     first_id = metadata.channels[0].name_hash
     swap_stereo = channel_names.get(first_id, "").upper().endswith("_RIGHT")
-    duration = process_audio(original_audio, new_audio_file, sample_rate, channels, swap_stereo)
+    if preserve_duration:
+        filters = []
+        if channels == 2:
+            filters.append('aformat=channel_layouts=stereo')
+            if swap_stereo:
+                filters.append('pan=stereo|c0=c1|c1=c0')
+        filters.extend([f'aresample={sample_rate}', f'atrim=end_sample={original_frames}'])
+        subprocess.run(['ffmpeg', '-y', '-stream_loop', '-1', '-i', new_audio_file, '-map', '0:a:0', '-af', ','.join(filters), '-ar', str(sample_rate), '-ac', str(channels), '-c:a', 'pcm_s16le', wav_file], check=True, capture_output=True)
+        with wave.open(wav_file, 'rb') as wav:
+            if wav.getnframes() != original_frames:
+                raise ValueError('Fixed-duration conversion changed sample count.')
+        duration = round(1000 * original_frames / sample_rate)
+    else:
+        duration = process_audio(original_audio, new_audio_file, sample_rate, channels, swap_stereo)
     with wave.open(wav_file, "rb") as wav:
         padded_duration = round(1000 * wav.getnframes() / wav.getframerate())
 
     os.remove(original_audio)
     subprocess.run([converter, f"{track}.oaf", f"{track}.wav"], cwd=work, check=True)
-    metadata.apply(original_audio, padded_duration)
+    metadata.apply(original_audio, padded_duration, preserve_events=preserve_duration)
     with open(original_audio, "rb") as stream:
         verified = StreamMetadata.read(stream)
     if [c.name_hash for c in verified.channels] != [c.name_hash for c in metadata.channels]:
         raise ValueError("Encoded stream channel identifiers do not match the original.")
-    if verified.event_groups != metadata.event_groups or verified.events != metadata.retimed_events(padded_duration):
+    if verified.event_groups != metadata.event_groups or verified.events != (metadata.events if preserve_duration else metadata.retimed_events(padded_duration)):
         raise ValueError("Encoded stream DJ events failed verification.")
     return duration
