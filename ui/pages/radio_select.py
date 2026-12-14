@@ -49,6 +49,13 @@ class RadioSelectPage(QWidget):
         self.next_button.setStyleSheet(BUTTON_STYLE)
         buttons_layout.addWidget(self.next_button)
 
+        library = QPushButton('Complete Edition Station Library', self)
+        library.setStyleSheet(BUTTON_STYLE)
+        def browse():
+            from ce_station_browser import open_browser
+            open_browser(self, self.gtaiv_path)
+        library.clicked.connect(browse)
+        buttons_layout.addWidget(library)
         self.layout.addLayout(buttons_layout)
 
         self.radio_files = []
