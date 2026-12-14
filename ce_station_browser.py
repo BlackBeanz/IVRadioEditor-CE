@@ -90,12 +90,10 @@ def replace(root, relative, target, audio):
             os.replace(pending, backup)
         os.replace(staged, dest)
 
-def open_browser(parent, root):
-    from PySide6.QtWidgets import QDialog, QVBoxLayout, QTreeWidget, QTreeWidgetItem, QPushButton, QFileDialog, QMessageBox, QLabel
+def build_library(parent, root):
+    from PySide6.QtWidgets import QWidget, QVBoxLayout, QTreeWidget, QTreeWidgetItem, QPushButton, QFileDialog, QMessageBox, QLabel
     from PySide6.QtCore import Qt
-    dialog = QDialog(parent)
-    dialog.setWindowTitle("Complete Edition — Station Library")
-    dialog.resize(850, 600)
+    dialog = QWidget(parent)
     layout = QVBoxLayout(dialog)
     layout.addWidget(QLabel("Fixed-duration replacements • FusionFix only • close GTA IV first"))
     tree = QTreeWidget()
@@ -128,4 +126,20 @@ def open_browser(parent, root):
         finally:
             button.setEnabled(True)
     button.clicked.connect(run)
+    studio = QPushButton("Build broadcast and install")
+    layout.addWidget(studio)
+    def build():
+        item = tree.currentItem()
+        data = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if data:
+            from broadcast_studio import open_studio
+            open_studio(dialog, lambda audio: replace(root, *data, audio))
+    studio.clicked.connect(build)
+    return dialog
+
+def open_browser(parent, root):
+    from PySide6.QtWidgets import QDialog, QVBoxLayout
+    dialog = QDialog(parent)
+    dialog.resize(850, 600)
+    QVBoxLayout(dialog).addWidget(build_library(dialog, root))
     dialog.exec()
