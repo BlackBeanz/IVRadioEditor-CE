@@ -65,6 +65,16 @@ class RadioSelectPage(QWidget):
         self.radio_button_group.buttonClicked.connect(self.radio_selected)
 
         self.load_radio_files()
+        from ce_station_browser import build_library
+        from PySide6.QtWidgets import QTabWidget
+        self.layout.removeWidget(self.scroll_area)
+        tabs = QTabWidget(self)
+        tabs.addTab(build_library(tabs, self.gtaiv_path), "Complete Edition Library")
+        tabs.addTab(self.scroll_area, "Classic Editor")
+        self.layout.insertWidget(1, tabs)
+        tabs.currentChanged.connect(lambda index: self.next_button.setVisible(index == 1))
+        self.next_button.setVisible(False)
+        library.hide()
         changes.updated.connect(self.show_changes)
         for radio in self.radio_files:
             changes.refresh(radio)
